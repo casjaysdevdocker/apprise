@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck shell=bash
 # - - - - - - - - - - - - - - - - - - - - - - - - -
-##@Version           :  202612230654-git
+##@Version           :  202612281200-git
 # @@Author           :  Jason Hempstead
 # @@Contact          :  git-admin@casjaysdev.pro
 # @@License          :  LICENSE.md
@@ -11,23 +11,42 @@
 # @@File             :  docker-entrypoint
 # @@Description      :  functions for my docker containers
 # @@Changelog        :  fix restart, set -e and BusyBox failures in the entrypoint functions
-# @@TODO             :  Refactor code
 # @@Other            :
 # @@Resource         :
 # @@Terminal App     :  no
 # @@sudo/root        :  no
 # @@Template         :  functions/docker-entrypoint
 # - - - - - - - - - - - - - - - - - - - - - - - - -
-# shellcheck disable=SC1001,SC1003,SC2001,SC2003,SC2016,SC2031,SC2090,SC2115,SC2120,SC2155,SC2199,SC2229,SC2317,SC2329
+# shellcheck disable=SC1001,SC1003,SC2001,SC2003,SC2016,SC2031,SC2053,SC2090,SC2115,SC2120,SC2155,SC2199,SC2229,SC2317,SC2329
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 # script variables
-VERSION="202612230654-git"
+VERSION="202612281200-git"
 # - - - - - - - - - - - - - - - - - - - - - - - - -
+__is_true() {
+  local value="${1:-}"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  case "${value,,}" in
+  1|y|t|yes|true|on|ok|okay|enable|enabled|yep|yup|yeah|ja|aye|si|oui|da|hai|affirmative|accept|allow|grant|agree|approve|confirm|permit|\
+  include|active|sure|totally|always) return 0 ;;
+  *) return 1 ;;
+  esac
+}
+__is_false() {
+  local value="${1:-}"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  case "${value,,}" in
+  0|n|f|no|false|off|disable|disabled|nope|nah|nay|nee|nix|nein|non|niet|iie|lie|negative|reject|\
+  block|revoke|deny|disagree|decline|cancel|forbid|exclude|inactive|noway|never|none) return 0 ;;
+  *) return 1 ;;
+  esac
+}
 # setup debugging - https://www.gnu.org/software/bash/manual/html_node/The-Set-Builtin.html
 if [ -f "/config/.debug" ] && [ -z "$DEBUGGER_OPTIONS" ]; then
   export DEBUGGER_OPTIONS="$(<"/config/.debug")"
 fi
-if [ "$DEBUGGER" = "on" ] || [ -f "/config/.debug" ]; then
+if __is_true "$DEBUGGER" || [ -f "/config/.debug" ]; then
   set -eo pipefail
   [ -n "$DEBUGGER_OPTIONS" ] && set -"$DEBUGGER_OPTIONS"
   export DEBUGGER="on"
@@ -38,7 +57,7 @@ fi
 __remove_extra_spaces() { sed -E 's/  +/ /g; s|^ ||'; }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 __log_debug() {
-  [ "$DEBUGGER" = "on" ] && echo "[DEBUG] $*" >&2
+  __is_true "$DEBUGGER" && echo "[DEBUG] $*" >&2
   return 0
 }
 __log_info() {
@@ -52,21 +71,22 @@ __log_error() {
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 __printf_space() {
-  local pad=$(printf '%0.1s' " "{1..60})
+  local pad=""
+  printf -v pad '%0.1s' " "{1..60}
   local padlength=$1
   local string1="$2"
   local string2="$3"
   local message
-  message+="$(printf '%s' "$string1") "
-  message+="$(printf '%*.*s' 0 $((padlength - ${#string1} - ${#string2})) "$pad") "
-  message+="$(printf '%s\n' "$string2") "
+  local fill=""
+  printf -v fill '%*.*s' 0 $((padlength - ${#string1} - ${#string2})) "$pad"
+  message+="$string1 $fill $string2 "
   printf '%s\n' "$message"
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 __mkdir() {
   if [ -n "$1" ]; then
     if ! mkdir -p "$@" 2>/dev/null; then
-      [ "$DEBUGGER" = "on" ] && echo "Warning: Failed to create directory: $*" >&2
+      __is_true "$DEBUGGER" && echo "Warning: Failed to create directory: $*" >&2
       return 1
     fi
   fi
@@ -75,7 +95,7 @@ __mkdir() {
 __rm() {
   if [ -n "$1" ] && [ -e "$1" ]; then
     if ! rm -Rf "${1:?}" 2>/dev/null; then
-      [ "$DEBUGGER" = "on" ] && echo "Warning: Failed to remove: $1" >&2
+      __is_true "$DEBUGGER" && echo "Warning: Failed to remove: $1" >&2
       return 1
     fi
   fi
@@ -84,7 +104,7 @@ __rm() {
 __grep_test() { grep -sh -- "$1" "$2" 2>/dev/null | grep -qwF -- "${3:-$1}"; }
 __netstat() {
   command -v netstat &>/dev/null || {
-    [ "$DEBUGGER" = "on" ] && echo "Warning: netstat command not found" >&2
+    __is_true "$DEBUGGER" && echo "Warning: netstat command not found" >&2
     return 10
   }
   netstat "$@" 2>/dev/null
@@ -129,10 +149,11 @@ __is_dir_empty() {
   [ -z "$(ls -A "$1" 2>/dev/null)" ]
 }
 __get_ip6() {
+  # an image without iproute2 has no address to report, which must not end the entrypoint
   ip a 2>/dev/null | awk '/^[[:space:]]*inet6 / {
     split($2, a, "/"); ip = a[1]
     if (ip !~ /^::1$/ && ip !~ /^fe/) { print ip; exit }
-  }'
+  }' || true
 }
 __get_ip4() {
   local ip4
@@ -146,13 +167,18 @@ __find_and_remove() {
   find "${2:-/etc}" -iname "$1" -exec rm -Rfv {} \; 2>/dev/null || true
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
+# is the named service up; arguments that merely mention it do not count
 __pgrep() {
-  local srvc="$1" count=3
+  local srvc="${1%% *}" count=3 pattern=""
+  srvc="${srvc##*/}"
   [ -z "$srvc" ] && return 10
+  # the name, its daemon spellings and versioned binaries such as php-fpm83
+  pattern="@($srvc|${srvc}d|${srvc}-server|${srvc}-daemon|$srvc+([0-9.]))"
   while [ $count -ge 0 ]; do
-    pgrep -x "$srvc" &>/dev/null && return 0
-    pgrep -f "$srvc" &>/dev/null && return 0
-    ps -eo comm 2>/dev/null | grep -qxF -- "$srvc" && return 0
+    __proc_match "$pattern" && return 0
+    # a service whose binary is named differently is known by the PID it was started with
+    __pid_file_alive "/run/init.d/$srvc.pid" && return 0
+    __pid_file_alive "/run/healthcheck/$srvc" && return 0
     [ $count -gt 0 ] && sleep 1
     count=$((count - 1))
   done
@@ -161,16 +187,12 @@ __pgrep() {
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 __find_file_relative() {
   [ -e "$1" ] || return 0
-  find "$1"/* -not -path '*env/*' -not -path '*/.git/*' -not -name '.git' -type f 2>/dev/null \
-    | sort -u \
-    | sed "s|^$1/||" || true
+  find "$1"/* -not -path '*env/*' -not -path '*/.git/*' -not -name '.git' -type f 2>/dev/null | sort -u | sed "s|^$1/||" || true
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 __find_directory_relative() {
   [ -d "$1" ] || return 0
-  find "$1"/* -not -path '*env/*' -not -path '*/.git/*' -not -name '.git' -type d 2>/dev/null \
-    | sort -u \
-    | sed "s|^$1/||" || true
+  find "$1"/* -not -path '*env/*' -not -path '*/.git/*' -not -name '.git' -type d 2>/dev/null | sort -u | sed "s|^$1/||" || true
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 __pid_exists() { [ -n "$1" ] && [ -d "/proc/$1" ]; }
@@ -185,7 +207,7 @@ __is_running() {
 }
 __get_pid() {
   if [ -z "$1" ]; then
-    [ "$DEBUGGER" = "on" ] && echo "Warning: __get_pid called without process name" >&2
+    __is_true "$DEBUGGER" && echo "Warning: __get_pid called without process name" >&2
     return 1
   fi
   local pid
@@ -194,7 +216,7 @@ __get_pid() {
     echo "$pid"
     return 0
   fi
-  [ "$DEBUGGER" = "on" ] && echo "Debug: No PID found for process: $1" >&2
+  __is_true "$DEBUGGER" && echo "Debug: No PID found for process: $1" >&2
   return 1
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -219,7 +241,12 @@ __no_exit() {
   local monitor_services="${SERVICES_LIST:-tini}"
   local failed_services=""
   local failure_count=0
+  local stream_logs="${ENTRYPOINT_STREAM_LOGS:-no}"
 
+  # the supervisor runs inside the entrypoint shell, so it is matched by start time
+  if __pid_file_alive /run/.supervisor.pid; then
+    return 0
+  fi
   # only return early if the recorded PID is a running monitor; PIDs repeat
   # after a docker restart, so a leftover pid file can name this very process
   # or an unrelated one, and being alive proves nothing.
@@ -232,15 +259,27 @@ __no_exit() {
     rm -f /run/.no_exit.pid 2>/dev/null || true
   fi
 
-  exec bash -c "
-    trap 'echo \"Container shutdown requested\"; rm -f /run/.no_exit.pid /run/*.pid; exit 0' TERM INT
+  if __is_true "${ENTRYPOINT_STOP_SERVICES:-no}" || __is_true "${ENTRYPOINT_EXIT_ON_SERVICE_EXIT:-no}"; then
+    __supervise_services
+  fi
+
+  # the list is passed as data so nothing in it is ever parsed as code
+  MONITOR_SERVICES="$monitor_services" exec bash -c "
+    trap 'echo \"Container shutdown requested\"; rm -f /run/.no_exit.pid /run/*.pid; [ -f /run/.service_failed ] && exit 1; exit 0' TERM INT
     echo \$\$ > /run/.no_exit.pid
     failed_services=\"\"
     failure_count=0
 
+    if [ \"$stream_logs\" = \"yes\" ]; then
+      shopt -s nullglob
+      log_files=(/data/logs/*/*.log)
+      shopt -u nullglob
+      [ \${#log_files[@]} -gt 0 ] && tail -n 50 -F \"\${log_files[@]}\" &
+    fi
+
     while true; do
-      if [ -n \"$monitor_services\" ] && [ \"$monitor_services\" != \"tini\" ]; then
-        for service in \$(echo \"$monitor_services\" | tr ',' ' '); do
+      if [ -n \"\$MONITOR_SERVICES\" ] && [ \"\$MONITOR_SERVICES\" != \"tini\" ]; then
+        for service in \${MONITOR_SERVICES//,/ }; do
           if [ \"\$service\" != \"tini\" ] && ! pgrep -x \"\$service\" >/dev/null 2>&1; then
             echo \"WARNING: Service \$service is not running\" >&2
             failed_services=\"\$failed_services \$service\"
@@ -391,7 +430,7 @@ __init_working_dir() {
   # cd to dir
   __cd "${workdir:-$home}"
   # - - - - - - - - - - - - - - - - - - - - - - - - -
-  [ "$DEBUGGER" = "on" ] && echo "Setting the working directory to: $PWD"
+  __is_true "$DEBUGGER" && echo "Setting the working directory to: $PWD"
   # - - - - - - - - - - - - - - - - - - - - - - - - -
   export WORK_DIR="$workdir" HOME="$home"
 }
@@ -399,7 +438,7 @@ __init_working_dir() {
 __exec_service() {
   local count=6
   local bgpid
-  [ "$DEBUGGER" = "on" ] && echo "Starting $1"
+  __is_true "$DEBUGGER" && echo "Starting $1"
   eval "$@" &
   bgpid=$!
   while [ $count -ne 0 ]; do
@@ -432,7 +471,7 @@ __display_user_info() {
     __banner "User info"
     [ -n "$user_name" ] && __printf_space "40" "username:" "$user_name"
     if [ -n "$user_pass" ]; then
-      if [ "${SHOW_PASSWORDS:-no}" = "yes" ]; then
+      if __is_true "${SHOW_PASSWORDS:-no}"; then
         __printf_space "40" "password:" "$user_pass"
       else
         __printf_space "40" "password:" "saved to ${USER_FILE_PREFIX}/${SERVICE_NAME}_pass"
@@ -440,7 +479,7 @@ __display_user_info() {
     fi
     [ -n "$root_user_name" ] && __printf_space "40" "root username:" "$root_user_name"
     if [ -n "$root_user_pass" ]; then
-      if [ "${SHOW_PASSWORDS:-no}" = "yes" ]; then
+      if __is_true "${SHOW_PASSWORDS:-no}"; then
         __printf_space "40" "root password:" "$root_user_pass"
       else
         __printf_space "40" "root password:" "saved to ${ROOT_FILE_PREFIX}/${SERVICE_NAME}_pass"
@@ -456,7 +495,7 @@ __init_config_etc() {
   local etc_dir="${ETC_DIR:-/etc/$name}"
   local conf_dir="${CONF_DIR:-/config/$name}"
   __is_dir_empty "$conf_dir" && copy=yes
-  if [ "$copy" = "yes" ]; then
+  if __is_true "$copy"; then
     if [ -d "$etc_dir" ]; then
       mkdir -p "$conf_dir"
       __copy_templates "$etc_dir/." "$conf_dir/"
@@ -474,6 +513,7 @@ __create_ssl_cert() {
     return 1
   fi
   [ -d "$SSL_DIR" ] || mkdir -p "$SSL_DIR"
+  VALID_FOR="${VALID_FOR:-${DAYS_VALID:-3650}}"
   if [ -n "$FORCE_SSL" ] || [ ! -f "$SSL_CERT" ] || [ ! -f "$SSL_KEY" ]; then
     echo "Setting Country to $COUNTRY and Setting State/Province to $STATE and Setting City to $CITY"
     echo "Setting OU to $UNIT and Setting ORG to $ORG and Setting server to $CN"
@@ -545,8 +585,7 @@ __init_nginx() {
 __init_php() {
   command -v php &>/dev/null || return 0
   local php_etc="${PHP_INI_DIR:-$(__find_php_ini)}"
-  __init_service_conf "/config/php" "${php_etc:-/etc/php}" \
-    "/etc/php.ini" "/etc/php-fpm" "/etc/php-fpm.conf"
+  __init_service_conf "/config/php" "${php_etc:-/etc/php}" "/etc/php.ini" "/etc/php-fpm" "/etc/php-fpm.conf"
   return 0
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -601,7 +640,7 @@ SSL:
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 __run_once() {
-  if [ "$CONFIG_DIR_INITIALIZED" = "no" ] || [ "$DATA_DIR_INITIALIZED" = "no" ] || [ ! -f "/config/.docker_has_run" ]; then
+  if __is_false "$CONFIG_DIR_INITIALIZED" || __is_false "$DATA_DIR_INITIALIZED" || [ ! -f "/config/.docker_has_run" ]; then
     return 0
   else
     return 1
@@ -610,6 +649,7 @@ __run_once() {
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 # run program ever n minutes
 __cron() {
+  local pid="" interval=""
   local bin=""
   if [ "$1" = "--pid" ]; then
     pid="$2"
@@ -633,7 +673,7 @@ __cron() {
   [ -d "/run/cron" ] || mkdir -p "/run/cron"
   echo "$pid" >"/run/cron/$bin.pid"
   echo "$command" >"/run/cron/$bin.run"
-  [ "$DEBUGGER" = "on" ] && echo "Log is saved to /data/logs/cron.log"
+  __is_true "$DEBUGGER" && echo "Log is saved to /data/logs/cron.log"
   # eval is intentional: $command is operator-controlled input from this container's init
   while :; do
     eval "$command"
@@ -676,7 +716,7 @@ __symlink() {
   # function return 1 (aborting the whole entrypoint) whenever the symlink
   # succeeded but DEBUGGER was unset, since that's the normal/default case
   if ln -sf "$to" "$from"; then
-    [ "$DEBUGGER" = "on" ] && echo "Created symlink: $from -> $to"
+    __is_true "$DEBUGGER" && echo "Created symlink: $from -> $to"
     return 0
   fi
   return 1
@@ -691,7 +731,7 @@ __file_copy() {
     if [ -n "$from" ] && [ -e "$from" ] && [ -n "$dest" ]; then
       if [ -d "$from" ]; then
         if cp -Rf "$from/." "$dest/" &>/dev/null; then
-          [ "$DEBUGGER" = "on" ] && printf '%s\n' "Copied: $from > $dest"
+          __is_true "$DEBUGGER" && printf '%s\n' "Copied: $from > $dest"
           return 0
         else
           printf '%s\n' "Copy failed: $from < $dest" >&2
@@ -699,7 +739,7 @@ __file_copy() {
         fi
       else
         if cp -Rf "$from" "$dest" &>/dev/null; then
-          [ "$DEBUGGER" = "on" ] && printf '%s\n' "Copied: $from > $dest"
+          __is_true "$DEBUGGER" && printf '%s\n' "Copied: $from > $dest"
           return 0
         else
           printf '%s\n' "Copy failed: $from < $dest" >&2
@@ -726,26 +766,27 @@ __generate_random_uids() {
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 __setup_directories() {
+  local filedirs="" application_files=""
   APPLICATION_DIRS="${APPLICATION_DIRS//,/ }"
-  APPLICATION_FILES="${APPLICATION_FILES//,/ }"
+  local APPLICATION_FILES="${APPLICATION_FILES//,/ }"
   ADD_APPLICATION_DIRS="${ADD_APPLICATION_DIRS//,/ }"
-  ADD_APPLICATION_FILES="${ADD_APPLICATION_FILES//,/ }"
+  local ADD_APPLICATION_FILES="${ADD_APPLICATION_FILES//,/ }"
   [ -n "$ENV_WWW_ROOT_DIR" ] && export WWW_ROOT_DIR="$ENV_WWW_ROOT_DIR"
   # Setup WWW_ROOT_DIR
-  if [ "$IS_WEB_SERVER" = "yes" ]; then
+  if __is_true "$IS_WEB_SERVER"; then
     APPLICATION_DIRS="$APPLICATION_DIRS $WWW_ROOT_DIR"
     __initialize_www_root
     mkdir -p "$WWW_ROOT_DIR" 2>/dev/null
     find "$WWW_ROOT_DIR" -type d -exec chmod -f 777 {} \; 2>/dev/null
-    [ "$DEBUGGER" = "on" ] && echo "Created directory $WWW_ROOT_DIR"
+    __is_true "$DEBUGGER" && echo "Created directory $WWW_ROOT_DIR"
   fi
   # Setup DATABASE_DIR
-  if [ "$IS_DATABASE_SERVICE" = "yes" ] || [ "$USES_DATABASE_SERVICE" = "yes" ]; then
+  if __is_true "$IS_DATABASE_SERVICE" || __is_true "$USES_DATABASE_SERVICE"; then
     APPLICATION_DIRS="$APPLICATION_DIRS $DATABASE_DIR"
     if __is_dir_empty "$DATABASE_DIR" || [ ! -d "$DATABASE_DIR" ]; then
       mkdir -p "$DATABASE_DIR" 2>/dev/null
       chmod -f 777 "$DATABASE_DIR" 2>/dev/null
-      [ "$DEBUGGER" = "on" ] && echo "Created directory $DATABASE_DIR"
+      __is_true "$DEBUGGER" && echo "Created directory $DATABASE_DIR"
     fi
   fi
   # create default directories
@@ -753,7 +794,7 @@ __setup_directories() {
     if [ -n "$filedirs" ] && [ ! -d "$filedirs" ]; then
       mkdir -p "$filedirs" 2>/dev/null
       chmod -f 777 "$filedirs" 2>/dev/null
-      [ "$DEBUGGER" = "on" ] && echo "Created directory $filedirs"
+      __is_true "$DEBUGGER" && echo "Created directory $filedirs"
     fi
   done
   # create default files
@@ -761,13 +802,14 @@ __setup_directories() {
     if [ -n "$application_files" ] && [ ! -e "$application_files" ]; then
       touch "$application_files" 2>/dev/null
       chmod -Rf 777 "$application_files" 2>/dev/null
-      [ "$DEBUGGER" = "on" ] && echo "Created file $application_files" || true
+      __is_true "$DEBUGGER" && echo "Created file $application_files" || true
     fi
   done
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 # set user on files/folders
 __fix_permissions() {
+  local change_user="" change_group="" permissions=""
   change_user="${1:-${SERVICE_USER:-root}}"
   change_group="${2:-${SERVICE_GROUP:-$change_user}}"
   if [ -n "$RUNAS_USER" ] && [ "$RUNAS_USER" != "root" ]; then
@@ -779,7 +821,7 @@ __fix_permissions() {
       for permissions in $ADD_APPLICATION_DIRS $APPLICATION_DIRS; do
         if [ -n "$permissions" ] && [ -e "$permissions" ]; then
           chown -Rf "$change_user" "$permissions" 2>/dev/null
-          [ "$DEBUGGER" = "on" ] && echo "Changed ownership of $permissions to $change_user" || true
+          __is_true "$DEBUGGER" && echo "Changed ownership of $permissions to $change_user" || true
         fi
       done
     fi
@@ -789,7 +831,7 @@ __fix_permissions() {
       for permissions in $ADD_APPLICATION_DIRS $APPLICATION_DIRS; do
         if [ -n "$permissions" ] && [ -e "$permissions" ]; then
           chgrp -Rf "$change_group" "$permissions" 2>/dev/null
-          [ "$DEBUGGER" = "on" ] && echo "Changed group of $permissions to $change_group" || true
+          __is_true "$DEBUGGER" && echo "Changed group of $permissions to $change_group" || true
         fi
       done
     fi
@@ -803,10 +845,55 @@ __check_for_guid() { awk -F: -v n="$1" '$3==n {found=1; exit} END {exit !found}'
 __check_for_user() { awk -F: -v n="$1" '$1==n {found=1; exit} END {exit !found}' /etc/passwd 2>/dev/null; }
 __check_for_group() { awk -F: -v n="$1" '$1==n {found=1; exit} END {exit !found}' /etc/group 2>/dev/null; }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
+# match process or script names against a pattern, reading /proc without forking
+__proc_match() {
+  local pattern="$1" dir="" comm="" arg0="" arg1=""
+  for dir in /proc/[0-9]*; do
+    comm="" arg0="" arg1=""
+    { read -r comm <"$dir/comm"; } 2>/dev/null
+    [[ "$comm" == $pattern ]] && return 0
+    { IFS= read -r -d '' arg0; IFS= read -r -d '' arg1; } 2>/dev/null <"$dir/cmdline"
+    arg0="${arg0%% *}"
+    arg0="${arg0%:}"
+    arg0="${arg0##*/}"
+    [[ "$arg0" == $pattern ]] && return 0
+    case "$arg0" in
+    sh | bash | dash | ash | node | python* | perl* | ruby* | php*) [[ "${arg1##*/}" == $pattern ]] && return 0 ;;
+    esac
+  done
+  return 1
+}
+# - - - - - - - - - - - - - - - - - - - - - - - - -
+# strict match on one exact name, never on arbitrary arguments
+__proc_running() {
+  local name="${1##*/}"
+  [ -n "$name" ] || return 1
+  __proc_match "@($name)"
+}
+# - - - - - - - - - - - - - - - - - - - - - - - - -
+# a PID file owner started before the file was written; a reused PID started after it
+__pid_file_alive() {
+  local file="$1" pid stat btime="" mtime ticks key value
+  [ -f "$file" ] || return 1
+  { read -r pid <"$file"; } 2>/dev/null || [ -n "$pid" ] || return 1
+  # healthcheck files hold "name: pid"
+  pid="${pid##*: }"
+  [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null || return 1
+  { read -r stat <"/proc/$pid/stat"; } 2>/dev/null || return 1
+  # fields after the command name; index 19 is starttime in USER_HZ (100) ticks
+  read -r -a ticks <<<"${stat##*) }"
+  while read -r key value; do
+    [ "$key" = "btime" ] && btime="$value" && break
+  done </proc/stat
+  mtime="$(stat -c %Y "$file" 2>/dev/null)"
+  [ -n "$btime" ] && [ -n "$mtime" ] || return 0
+  [ $((btime + ticks[19] / 100)) -le $((mtime + 1)) ]
+}
+# - - - - - - - - - - - - - - - - - - - - - - - - -
 # check if process is already running
 __proc_check() {
   # Skip process check for one-shot/configuration services
-  if [ "$SERVICE_USES_PID" = "no" ]; then
+  if __is_false "$SERVICE_USES_PID"; then
     return 1
   fi
   local cmd_bin cmd_name check_result
@@ -816,20 +903,17 @@ __proc_check() {
     return 1
   fi
   check_result=1
-  if [ -n "$cmd_bin" ] && __pgrep "$cmd_bin" 2>/dev/null; then
+  if __proc_running "$cmd_name"; then
     check_result=0
-  elif [ -n "$cmd_name" ] && __pgrep "$cmd_name" 2>/dev/null; then
+    local found
+    found="$(pgrep -x -n "$cmd_name" 2>/dev/null)" && echo "$found" >"$SERVICE_PID_FILE"
+  elif __pid_file_alive "$SERVICE_PID_FILE"; then
     check_result=0
   elif [ -f "$SERVICE_PID_FILE" ]; then
-    local pid_from_file
-    pid_from_file=$(<"$SERVICE_PID_FILE") 2>/dev/null
-    if [ -n "$pid_from_file" ] && kill -0 "$pid_from_file" 2>/dev/null; then
-      check_result=0
-    fi
+    rm -f "$SERVICE_PID_FILE"
   fi
   if [ $check_result -eq 0 ]; then
     SERVICE_IS_RUNNING="yes"
-    pgrep -x -n "$cmd_name" >"$SERVICE_PID_FILE" 2>/dev/null || true
     return 0
   else
     return 1
@@ -943,7 +1027,8 @@ __create_service_user() {
   # Create user if needed (only if group creation succeeded)
   if [ $exitStatus -eq 0 ] && [ -n "$create_user" ] && ! __check_for_user "$create_user"; then
     echo "Creating system user '$create_user' with UID $create_uid"
-    if ! useradd --system --uid "$create_uid" --gid "$create_group" --comment "Account for $create_user" --home-dir "$create_home_dir" --shell /bin/false "$create_user" 2>&1 | tee -a "$log_file"; then
+    if ! useradd --system --uid "$create_uid" --gid "$create_group" --comment "Account for $create_user" --home-dir "$create_home_dir" --shell /bin/false "$create_user" 2>&1 |
+      tee -a "$log_file"; then
       echo "Error: Failed to create user '$create_user'" >&2
       exitStatus=$((exitStatus + 1))
     elif ! grep -shq -- "^$create_user:" "/etc/passwd"; then
@@ -989,22 +1074,118 @@ __create_service_user() {
   return $exitStatus
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
-__create_env_file() {
-  local dir=""
-  local envStatus=0
-  local envFile=("${@:-}")
-  local sample_file="/usr/local/etc/docker/env/default.sample"
-  [ -f "$sample_file" ] || return 0
-  for create_env in "/usr/local/etc/docker/env/default.sh" "${envFile[@]}"; do
-    dir="${create_env%/*}"
-    [ -d "$dir" ] || mkdir -p "$dir"
-    if [ -n "$create_env" ] && [ ! -f "$create_env" ]; then
-      cp -f "$sample_file" "$create_env"
-    fi
-    [ -f "$create_env" ] || envStatus=$((1 + envStatus))
-  done
-  [ "$envStatus" -eq 0 ] && rm -f "$sample_file"
-  return $envStatus
+# defaults for settings the image and user env files left unset, call it before /config/env
+__set_env_defaults() {
+  # directories
+  WWW_ROOT_DIR="${ENV_WWW_ROOT_DIR:-${WWW_ROOT_DIR}}"
+  BACKUP_DIR="${ENV_BACKUP_DIR:-${BACKUP_DIR:-/data/backups}}"
+  LOCAL_BIN_DIR="${ENV_LOCAL_BIN_DIR:-${LOCAL_BIN_DIR:-/usr/local/bin}}"
+  DATABASE_BASE_DIR="${ENV_DATABASE_BASE_DIR:-${DATABASE_BASE_DIR:-/data/db}}"
+  # certbot
+  CERT_BOT_MAIL="${ENV_CERT_BOT_MAIL:-$CERT_BOT_MAIL}"
+  CERTBOT_DOMAINS="${ENV_CERTBOT_DOMAINS:-$CERTBOT_DOMAINS}"
+  CERT_BOT_ENABLED="${ENV_CERT_BOT_ENABLED:-${CERT_BOT_ENABLED:-false}}"
+  # couchdb
+  COUCHDB_NODENAME="${ENV_COUCHDB_NODENAME:-${COUCHDB_NODENAME:-$NODENAME}}"
+  COUCHDB_USER="${ENV_COUCHDB_USER:-${COUCHDB_USER:-$DATABASE_USER_ROOT}}"
+  COUCHDB_PASSWORD="${ENV_COUCHDB_PASSWORD:-${COUCHDB_PASSWORD:-$DATABASE_PASS_ROOT}}"
+  DATABASE_DIR_COUCHDB="${ENV_DATABASE_DIR_COUCHDB:-${DATABASE_DIR_COUCHDB:-/data/db/couchdb}}"
+  # docker
+  DOCKER_HOST="${DOCKER_HOST:-unix://var/run/docker.sock}"
+  # user and ports
+  USER="${USER:-root}"
+  ENV_PORTS="${ENV_PORTS//\/*/}"
+  SERVICE_USER="${SERVICE_USER:-}"
+  SERVICE_GROUP="${SERVICE_GROUP:-}"
+  SERVICE_UID="${SERVICE_UID:-}"
+  SERVICE_GID="${SERVICE_GID:-}"
+  # healthcheck
+  HEALTH_ENABLED="${HEALTH_ENABLED:-}"
+  HEALTH_URL="${HEALTH_URL:-}"
+  # mariadb
+  MARIADB_ROOT_HOST="${MARIADB_ROOT_HOST:-%}"
+  MARIADB_AUTO_UPGRADE="${MARIADB_AUTO_UPGRADE:-yes}"
+  MARIADB_DATABASE="${MARIADB_DATABASE:-$DATABASE_CREATE}"
+  MARIADB_USER="${MARIADB_USER:-$DATABASE_USER_NORMAL}"
+  MARIADB_PASSWORD="${MARIADB_PASSWORD:-$DATABASE_PASS_NORMAL}"
+  DATABASE_DIR_MARIADB="${DATABASE_DIR_MARIADB:-/data/db/mariadb}"
+  MARIADB_ROOT_PASSWORD="${MARIADB_ROOT_PASSWORD:-$DATABASE_PASS_ROOT}"
+  MARIADB_ALLOW_EMPTY_ROOT_PASSWORD="${MARIADB_ALLOW_EMPTY_ROOT_PASSWORD:-}"
+  MARIADB_INITDB_SKIP_TZINFO="${MARIADB_INITDB_SKIP_TZINFO:-}"
+  MARIADB_RANDOM_ROOT_PASSWORD="${MARIADB_RANDOM_ROOT_PASSWORD:-}"
+  # mongodb
+  DATABASE_DIR_MONGODB="${DATABASE_DIR_MONGODB:-/data/db/mongodb}"
+  INITDB_ROOT_USERNAME="${DATABASE_USER_ROOT:-$INITDB_ROOT_USERNAME}"
+  MONGO_INITDB_ROOT_PASSWORD="${DATABASE_PASS_ROOT:-$MONGO_INITDB_ROOT_PASSWORD}"
+  ME_CONFIG_EDITORTHEME="${ME_CONFIG_EDITORTHEME:-dracula}"
+  ME_CONFIG_MONGODB_URL="${ME_CONFIG_MONGODB_URL:-mongodb://127.0.0.1:27017}"
+  ME_CONFIG_MONGODB_ENABLE_ADMIN="${ME_CONFIG_MONGODB_ENABLE_ADMIN:-true}"
+  ME_CONFIG_BASICAUTH_USERNAME="${ME_CONFIG_BASICAUTH_USERNAME:-}"
+  ME_CONFIG_BASICAUTH_PASSWORD="${ME_CONFIG_BASICAUTH_PASSWORD:-}"
+  ME_CONFIG_BASICAUTH_USERNAME_FILE="${ME_CONFIG_BASICAUTH_USERNAME_FILE:-}"
+  ME_CONFIG_BASICAUTH_PASSWORD_FILE="${ME_CONFIG_BASICAUTH_PASSWORD_FILE:-}"
+  ME_CONFIG_MONGODB_ADMINUSERNAME_FILE="${ME_CONFIG_MONGODB_ADMINUSERNAME_FILE:-}"
+  ME_CONFIG_MONGODB_ADMINPASSWORD_FILE="${ME_CONFIG_MONGODB_ADMINPASSWORD_FILE:-}"
+  ME_CONFIG_MONGODB_AUTH_USERNAME_FILE="${ME_CONFIG_MONGODB_AUTH_USERNAME_FILE:-}"
+  ME_CONFIG_MONGODB_AUTH_PASSWORD_FILE="${ME_CONFIG_MONGODB_AUTH_PASSWORD_FILE:-}"
+  ME_CONFIG_MONGODB_CA_FILE="${ME_CONFIG_MONGODB_CA_FILE:-}"
+  VCAP_APP_HOST="${VCAP_APP_HOST:-0.0.0.0}"
+  VCAP_APP_PORT="${VCAP_APP_PORT:-19054}"
+  # networking
+  DOMAINNAME="${DOMAINNAME:-}"
+  EMAIL_RELAY="${EMAIL_RELAY:-}"
+  EMAIL_DOMAIN="${EMAIL_DOMAIN:-${DOMAINNAME:-$HOSTNAME}}"
+  FULL_DOMAIN_NAME="${FULL_DOMAIN_NAME:-${DOMAINNAME:-$HOSTNAME}}"
+  SERVER_ADMIN="${SERVER_ADMIN:-root@${EMAIL_DOMAIN:-$FULL_DOMAIN_NAME}}"
+  # php
+  PHP_VERSION="${PHP_VERSION//php/}"
+  # postgresql
+  # only a directory the user chose replaces PGDATA, the default below must not on a second run
+  if [ -n "$DATABASE_DIR_PGSQL" ] && [ "$DATABASE_DIR_PGSQL" != "/data/db/postgres" ]; then
+    PGDATA="$DATABASE_DIR_PGSQL"
+  fi
+  DATABASE_DIR_PGSQL="${DATABASE_DIR_PGSQL:-/data/db/postgres}"
+  POSTGRES_USER="${DATABASE_USER_ROOT:-$POSTGRES_USER}"
+  POSTGRES_PASSWORD="${DATABASE_PASS_ROOT:-$POSTGRES_PASSWORD}"
+  # redis
+  DATABASE_DIR_REDIS="${DATABASE_DIR_REDIS:-/data/db/redis}"
+  # services
+  ENV_PORTS="${ENV_PORTS:-}"
+  SERVICE_PORT="${SERVICE_PORT:-$PORT}"
+  WEB_SERVER_PORTS="${WEB_SERVER_PORTS:-}"
+  SERVICES_LIST="${PROCS_LIST:-$SERVICES_LIST} "
+  # ssl server, SSL_CONTAINER_DIR decides the directory
+  SSL_ENABLED="${SSL_ENABLED:-false}"
+  SSL_DIR="${SSL_CONTAINER_DIR:-/config/ssl}"
+  SSL_CA="${SSL_CA:-$SSL_DIR/ca.crt}"
+  SSL_KEY="${SSL_KEY:-$SSL_DIR/server.key}"
+  SSL_CERT="${SSL_CERT:-$SSL_DIR/server.crt}"
+  # certificates
+  RSA="${RSA:-4096}"
+  STATE="${STATE:-NY}"
+  CITY="${CITY:-Albany}"
+  COUNTRY="${COUNTRY:-US}"
+  UNIT="${UNIT:-CasjaysDev}"
+  ORG="${ORG:-"Casjays Developments"}"
+  DAYS_VALID="${DAYS_VALID:-3650}"
+  CN="${CN:-${FULL_DOMAIN_NAME:-$HOSTNAME}}"
+  # supabase
+  DATABASE_DIR_SUPABASE="${DATABASE_DIR_SUPABASE:-/data/db/supabase}"
+  # web servers
+  CADDY_CONFIG_FILE="${CADDY_CONFIG_FILE:-$(__find_caddy_conf)}"
+  CHEROKEE_CONFIG_FILE="${CHEROKEE_CONFIG_FILE:-$(__find_cherokee_conf)}"
+  # restart and first run state
+  if [ -f "$ENTRYPOINT_PID_FILE" ]; then
+    START_SERVICES="no"
+  fi
+  if [ -f "$ENTRYPOINT_CONFIG_INIT_FILE" ]; then
+    ENTRYPOINT_FIRST_RUN="no"
+    CONFIG_DIR_INITIALIZED="true"
+  fi
+  if [ -f "$ENTRYPOINT_DATA_INIT_FILE" ]; then
+    DATA_DIR_INITIALIZED="true"
+  fi
+  return 0
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 __exec_command() {
@@ -1014,10 +1195,93 @@ __exec_command() {
   exec "$@"
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
+# signal every started service and wait for it to finish
+__stop_services() {
+  local file="" pid="" sig="" alive=""
+  local -i wait_ticks=0
+  local limit=$((${ENTRYPOINT_STOP_TIMEOUT:-8} * 5))
+  for file in /run/init.d/*.pid; do
+    [ -f "$file" ] || continue
+    pid="$(<"$file")"
+    sig="TERM"
+    [ -f "${file%.pid}.stopsignal" ] && sig="$(<"${file%.pid}.stopsignal")"
+    kill -s "$sig" "$pid" 2>/dev/null || true
+  done
+  while [ "$wait_ticks" -lt "$limit" ]; do
+    alive=""
+    for file in /run/init.d/*.pid; do
+      [ -f "$file" ] || continue
+      pid="$(<"$file")"
+      kill -0 "$pid" 2>/dev/null || continue
+      alive="yes"
+      # a service that ignored its own signal, such as one still initializing, gets TERM
+      [ "$wait_ticks" -eq 15 ] && kill -s TERM "$pid" 2>/dev/null || true
+    done
+    [ -n "$alive" ] || break
+    sleep 0.2
+    wait_ticks=$((wait_ticks + 1))
+  done
+  # let the log pipes deliver the shutdown messages
+  sleep 1
+  return 0
+}
+# - - - - - - - - - - - - - - - - - - - - - - - - -
+# watch the started services when stopping or exiting has to follow them
+__supervise_services() {
+  local marker="" base="" pid="" service="" failed="" failures=0 next_check=0
+  trap 'echo "Container shutdown requested"; __stop_services; [ -f /run/.service_failed ] && exit 1; exit 0' TERM INT RTMIN+3
+  echo "$$" >"/run/.no_exit.pid"
+  echo "$$" >"/run/.supervisor.pid"
+  if __is_true "${ENTRYPOINT_STREAM_LOGS:-no}"; then
+    local log_files=()
+    shopt -s nullglob
+    log_files=(/data/logs/*/*.log)
+    shopt -u nullglob
+    [ ${#log_files[@]} -gt 0 ] && tail -n 50 -F "${log_files[@]}" &
+  fi
+  while true; do
+    if __is_true "${ENTRYPOINT_EXIT_ON_SERVICE_EXIT:-no}"; then
+      for marker in /run/init.d/*.service; do
+        [ -f "$marker" ] || continue
+        base="${marker%.service}"
+        pid=""
+        [ -f "$base.pid" ] && pid="$(<"$base.pid")"
+        if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+          echo "ERROR: Service $(<"$marker") exited, stopping the container" >&2
+          __stop_services
+          exit 1
+        fi
+      done
+    fi
+    if [ "$SECONDS" -ge "$next_check" ]; then
+      next_check=$((SECONDS + ${SERVICE_MONITOR_INTERVAL:-60}))
+      failed="" failures=0
+      for service in ${SERVICES_LIST//,/ }; do
+        if [ "$service" != "tini" ] && ! pgrep -x "$service" >/dev/null 2>&1; then
+          echo "WARNING: Service $service is not running" >&2
+          failed="$failed $service"
+          failures=$((failures + 1))
+        fi
+      done
+      if [ -n "$failed" ]; then
+        if [ "$failures" -ge "${SERVICE_FAILURE_THRESHOLD:-3}" ]; then
+          echo "ERROR: Too many service failures ($failures), exiting container" >&2
+          __stop_services
+          exit 1
+        fi
+        echo "WARNING: Failed services:$failed" >&2
+      fi
+    fi
+    sleep 2 &
+    wait $! || true
+  done
+}
+# - - - - - - - - - - - - - - - - - - - - - - - - -
 # Setup the server init scripts
 __start_init_scripts() {
+  local init="" name="" service="" name_variant="" file_pid=""
   [ "$1" = " " ] && shift 1
-  if [ "$DEBUGGER" = "on" ]; then
+  if __is_true "$DEBUGGER"; then
     echo "Enabling debugging"
     set -eo pipefail
     [ -n "$DEBUGGER_OPTIONS" ] && set -"$DEBUGGER_OPTIONS"
@@ -1039,15 +1303,17 @@ __start_init_scripts() {
 
   # Clean stale PID files from previous runs
   if [ ! -f "/run/.start_init_scripts.pid" ]; then
-    [ "$DEBUGGER" = "on" ] && echo "Cleaning stale PID files from previous container run"
-    rm -f /run/*.pid /run/init.d/*.pid 2>/dev/null || true
+    __is_true "$DEBUGGER" && echo "Cleaning stale PID files from previous container run"
+    rm -f /run/.service_failed /run/*.pid /run/init.d/*.pid /run/init.d/*.service /run/init.d/*.stopsignal 2>/dev/null || true
   fi
 
   touch "$pidFile"
+  # a stop request during startup must reach the services already running
+  __is_true "${ENTRYPOINT_STOP_SERVICES:-no}" && trap '__stop_services; [ -f /run/.service_failed ] && exit 1; exit 0' TERM INT RTMIN+3
 
   if [ "$init_count" -eq 0 ] || [ ! -d "$init_dir" ]; then
     mkdir -p "/data/logs/init"
-    while :; do echo "Running: $(date)" >"/data/logs/init/keep_alive" && sleep 3600; done &
+    while :; do printf 'Running: %(%a %b %e %H:%M:%S %Z %Y)T\n' -1 >"/data/logs/init/keep_alive" && sleep 3600; done &
   else
     if [ -d "$init_dir" ]; then
       local sample
@@ -1056,7 +1322,7 @@ __start_init_scripts() {
       done
       (shopt -s nullglob; chmod -Rf 755 "$init_dir"/*.sh 2>/dev/null || true)
 
-      if [ "$DEBUGGER" = "on" ]; then
+      if __is_true "$DEBUGGER"; then
         echo "Starting container services initialization"
         echo "Init directory: $init_dir — $init_count service scripts to execute"
         echo ""
@@ -1067,7 +1333,7 @@ __start_init_scripts() {
           touch "$pidFile"
           name="${init##*/}"
           service="${name#*-}"; service="${service%.sh}"
-          [ "$DEBUGGER" = "on" ] && __service_banner "🔧" "Executing service script:" "${init##*/}"
+          __is_true "$DEBUGGER" && __service_banner "🔧" "Executing service script:" "${init##*/}"
           # Execute the init script and capture the exit code (subshell isolates exit calls)
           if ( source "$init" ); then
             # Check if service was disabled first
@@ -1076,7 +1342,7 @@ __start_init_scripts() {
               __service_banner "🚫" "Service $service is disabled -" "skipping"
               unset SERVICE_DISABLED
               # Continue to next service
-            elif [ "$CONTAINER_INIT" = "yes" ]; then
+            elif __is_true "$CONTAINER_INIT"; then
               initStatus="0"
               __service_banner "✅" "Service $service completed successfully -" "configuration service"
             else
@@ -1086,7 +1352,7 @@ __start_init_scripts() {
               local expected_pid_file="/run/init.d/$service.pid"
               set +e
               # Check if this is a configuration service (no daemon process expected)
-              if [ "$SERVICE_USES_PID" = "no" ]; then
+              if __is_false "$SERVICE_USES_PID"; then
                 # Configuration service - no daemon process expected
                 initStatus="0"
                 __service_banner "✅" "Service $service completed successfully -" "configuration service"
@@ -1117,7 +1383,7 @@ __start_init_scripts() {
                   else
                     # PID file exists but process isn't running - treat as warning, not failure
                     initStatus="0"
-                    __service_banner "⚠️" "Service $service may not be running -" "no process found (non-critical)"
+                    __service_banner "⚠️" "Service $service may not be running -" "no process found (non-critical)" >&2
                   fi
                 else
                   # No process and no PID file - likely a configuration-only service
@@ -1130,7 +1396,7 @@ __start_init_scripts() {
           else
             initStatus="1"
             critical_failures=$((critical_failures + 1))
-            __service_banner "❌" "Service $service failed to start -" "check logs"
+            __service_banner "❌" "Service $service failed to start -" "check logs" >&2
           fi
           echo ""
         fi
@@ -1140,9 +1406,10 @@ __start_init_scripts() {
       # Summary
       echo ""
       if [ $critical_failures -gt 0 ]; then
-        echo "⚠️ Warning: $critical_failures critical service(s) reported failures"
-        if [ "$exit_on_failure" = "true" ] && [ $critical_failures -ge 2 ]; then
-          echo "❌ Exiting due to multiple critical service failures (threshold: 2)"
+        echo "⚠️ Warning: $critical_failures critical service(s) reported failures" >&2
+        if __is_true "$exit_on_failure" && [ $critical_failures -ge 2 ]; then
+          echo "❌ Exiting due to multiple critical service failures (threshold: 2)" >&2
+          __is_true "${ENTRYPOINT_STOP_SERVICES:-no}" && __stop_services
           return 1
         else
           echo "ℹ️ Continuing with $critical_failures failure(s) - container may still be functional"
@@ -1154,11 +1421,16 @@ __start_init_scripts() {
     fi
   fi
 
-  printf '%s\n' "$SERVICE_NAME started on $(date)" >"/data/logs/start.log"
+  printf '%s started on %(%a %b %e %H:%M:%S %Z %Y)T\n' "$SERVICE_NAME" -1 >"/data/logs/start.log"
+  # a failed start ends the container, so stop the services that did come up
+  if [ "$retstatus" -ne 0 ] && __is_true "${ENTRYPOINT_STOP_SERVICES:-no}"; then
+    __stop_services
+  fi
   return $retstatus
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 __setup_mta() {
+  local symlink_files="" file="" f=""
   # Check for an installed MTA binary — directories alone cannot be trusted because
   # /etc/postfix ships in some base images (casjaysdev/alpine) even without postfix.
   command -v msmtp &>/dev/null || command -v ssmtp &>/dev/null || command -v postfix &>/dev/null || return 0
@@ -1219,10 +1491,10 @@ EOF
       # and creates "from" (etc) as a symlink to it — arguments were reversed here
       __symlink "/etc/msmtprc" "/config/msmtp/msmtprc"
       __initialize_replace_variables "/etc/msmtprc"
-      if grep -Eq '^[[:space:]]*host[[:space:]]*$' "/config/msmtp/msmtprc"; then
+      if grep -Eq -- '^[[:space:]]*host[[:space:]]*$' "/config/msmtp/msmtprc"; then
         sed -i -E "s|^[[:space:]]*host[[:space:]]*$|host ${relay_server:-172.17.0.1}|" "/config/msmtp/msmtprc"
       fi
-      if grep -Eq '^[[:space:]]*from[[:space:]]*$' "/config/msmtp/msmtprc"; then
+      if grep -Eq -- '^[[:space:]]*from[[:space:]]*$' "/config/msmtp/msmtprc"; then
         sed -i -E "s|^[[:space:]]*from[[:space:]]*$|from ${account_user:-root}@${account_domain:-$HOSTNAME}|" "/config/msmtp/msmtprc"
       fi
       chmod 600 "/etc/msmtprc" 2>/dev/null || true
@@ -1230,7 +1502,7 @@ EOF
       if [ ! -e "/usr/sbin/sendmail" ] && command -v msmtp &>/dev/null; then
         __symlink "/usr/sbin/sendmail" "$(command -v msmtp)"
       fi
-      [ "$DEBUGGER" = "on" ] && echo "Done setting up msmtp"
+      __is_true "$DEBUGGER" && echo "Done setting up msmtp"
     fi
 
   ################# sSMTP relay setup
@@ -1264,13 +1536,13 @@ EOF
         __symlink "/etc/ssmtp/$file" "/config/ssmtp/$file"
         __initialize_replace_variables "/etc/ssmtp/$file"
       done
-      if grep -Eq '^[[:space:]]*hostname[[:space:]]*=[[:space:]]*$' "/config/ssmtp/ssmtp.conf"; then
+      if grep -Eq -- '^[[:space:]]*hostname[[:space:]]*=[[:space:]]*$' "/config/ssmtp/ssmtp.conf"; then
         sed -i -E "s|^[[:space:]]*hostname[[:space:]]*=[[:space:]]*$|hostname=$HOSTNAME|" "/config/ssmtp/ssmtp.conf"
       fi
-      if ! grep -Eq '^[[:space:]]*hostname[[:space:]]*=[[:space:]]*[^[:space:]#]+' "/config/ssmtp/ssmtp.conf"; then
+      if ! grep -Eq -- '^[[:space:]]*hostname[[:space:]]*=[[:space:]]*[^[:space:]#]+' "/config/ssmtp/ssmtp.conf"; then
         printf 'hostname=%s\n' "$HOSTNAME" >>"/config/ssmtp/ssmtp.conf"
       fi
-      if grep -Eq '^[[:space:]]*rewriteDomain[[:space:]]*=[[:space:]]*$' "/config/ssmtp/ssmtp.conf"; then
+      if grep -Eq -- '^[[:space:]]*rewriteDomain[[:space:]]*=[[:space:]]*$' "/config/ssmtp/ssmtp.conf"; then
         sed -i -E "s|^[[:space:]]*rewriteDomain[[:space:]]*=[[:space:]]*$|rewriteDomain=$local_hostname|" "/config/ssmtp/ssmtp.conf"
       fi
       if [ -f "/etc/ssmtp/revaliases" ] && [ ! -f "/config/ssmtp/revaliases" ]; then
@@ -1282,7 +1554,7 @@ EOF
         __symlink "/etc/ssmtp/revaliases" "/config/ssmtp/revaliases"
         __initialize_replace_variables "/etc/ssmtp/revaliases"
       fi
-      [ "$DEBUGGER" = "on" ] && echo "Done setting up ssmtp"
+      __is_true "$DEBUGGER" && echo "Done setting up ssmtp"
     fi
 
     ################# postfix relay setup
@@ -1329,7 +1601,7 @@ EOF
       done
       __initialize_replace_variables "/etc/postfix"
       # Repair persisted configs created while every container hostname value was empty.
-      if ! grep -Eq '^[[:space:]]*myhostname[[:space:]]*=[[:space:]]*[^[:space:]#]+' "/config/postfix/main.cf"; then
+      if ! grep -Eq -- '^[[:space:]]*myhostname[[:space:]]*=[[:space:]]*[^[:space:]#]+' "/config/postfix/main.cf"; then
         postconf -c /config/postfix -e "myhostname = $HOSTNAME"
       fi
       touch "/config/postfix/aliases" "/config/postfix/mynetworks" "/config/postfix/transport"
@@ -1340,9 +1612,16 @@ EOF
     if [ -f "/etc/postfix/main.cf" ] && [ ! -f "/run/init.d/postfix.pid" ]; then
       SERVICES_LIST+="postfix "
       if [ ! -f "/run/init.d/postfix.pid" ]; then
-        __exec_service postfix start
+        # some images ship postfix without its queue directory and postfix cannot start without it
+        [ -d "/var/spool/postfix" ] || mkdir -p "/var/spool/postfix"
+        # a quiet container shows the mail server output only when it fails to start
+        if __is_false "${ENTRYPOINT_MESSAGE:-yes}" && ! __is_true "${DEBUGGER:-}"; then
+          __exec_service postfix start >"${TMPDIR:-/tmp}/postfix.start.log" 2>&1 || cat "${TMPDIR:-/tmp}/postfix.start.log" >&2
+        else
+          __exec_service postfix start
+        fi
       fi
-      [ "$DEBUGGER" = "on" ] && echo "Done setting up postfix"
+      __is_true "$DEBUGGER" && echo "Done setting up postfix"
     fi
   fi
   [ -f "/root/dead.letter" ] && __rm "/root/dead.letter"
@@ -1402,7 +1681,7 @@ __initialize_replace_variables() {
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 __initialize_database() {
-  [ "$IS_DATABASE_SERVICE" = "yes" ] || [ "$USES_DATABASE_SERVICE" = "yes" ] || return 0
+  __is_true "$IS_DATABASE_SERVICE" || __is_true "$USES_DATABASE_SERVICE" || return 0
   local dir="${1:-$ETC_DIR}"
   local db_normal_user="${DATABASE_USER_NORMAL:-$user_name}"
   local db_normal_pass="${DATABASE_PASS_NORMAL:-$user_pass}"
@@ -1433,7 +1712,7 @@ __initialize_database() {
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 __initialize_db_users() {
-  [ "$IS_DATABASE_SERVICE" = "yes" ] || [ "$USES_DATABASE_SERVICE" = "yes" ] || return 0
+  __is_true "$IS_DATABASE_SERVICE" || __is_true "$USES_DATABASE_SERVICE" || return 0
   db_normal_user="${DATABASE_USER_NORMAL:-$user_name}"
   db_normal_pass="${DATABASE_PASS_NORMAL:-$user_pass}"
   db_admin_user="${DATABASE_USER_ROOT:-$root_user_name}"
@@ -1446,6 +1725,7 @@ __initialize_db_users() {
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 __initialize_system_etc() {
+  local d="" f="" etc_file="" conf_file=""
   local conf_dir="$1"
   local dir=""
   local files=""
@@ -1453,12 +1733,12 @@ __initialize_system_etc() {
   if [ -n "$conf_dir" ] && [ -e "$conf_dir" ]; then
     files=$(find "$conf_dir"/* -not -path '*/env/*' -type f 2>/dev/null | sort -u | sed 's|/config/||')
     directories=$(find "$conf_dir"/* -not -path '*/env/*' -type d 2>/dev/null | sort -u | sed 's|/config/||')
-    [ "$DEBUGGER" = "on" ] && echo "Copying config: $conf_dir > /etc/${conf_dir//\/config\//}"
+    __is_true "$DEBUGGER" && echo "Copying config: $conf_dir > /etc/${conf_dir//\/config\//}"
     if [ -n "$directories" ]; then
       for d in $directories; do
         dir="/etc/$d"
         mkdir -p "$dir"
-        [ "$DEBUGGER" = "on" ] && echo "Created directory: $dir"
+        __is_true "$DEBUGGER" && echo "Created directory: $dir"
       done
     fi
     for f in $files; do
@@ -1473,11 +1753,12 @@ __initialize_system_etc() {
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 __initialize_custom_bin_dir() {
+  local create_bin_template="" create_bin_name=""
   local SET_USR_BIN=""
   [ -d "/data/bin" ] && SET_USR_BIN+="$(__find /data/bin f) "
   [ -d "/config/bin" ] && SET_USR_BIN+="$(__find /config/bin f) "
   if [ -n "$SET_USR_BIN" ]; then
-    [ "$DEBUGGER" = "on" ] && echo "Setting up bin: $SET_USR_BIN > $LOCAL_BIN_DIR"
+    __is_true "$DEBUGGER" && echo "Setting up bin: $SET_USR_BIN > $LOCAL_BIN_DIR"
     for create_bin_template in $SET_USR_BIN; do
       if [ -n "$create_bin_template" ]; then
         create_bin_name="${create_bin_template##*/}"
@@ -1502,7 +1783,7 @@ __initialize_www_root() {
   else
     WWW_INIT="false"
   fi
-  if [ "$WWW_INIT" = "true" ] && [ -d "$WWW_TEMPLATE" ]; then
+  if __is_true "$WWW_INIT" && [ -d "$WWW_TEMPLATE" ]; then
     cp -Rf "$WWW_TEMPLATE/." "$WWW_ROOT_DIR/" 2>/dev/null
   fi
   __initialize_web_health "$WWW_ROOT_DIR"
@@ -1541,7 +1822,7 @@ __is_htdocs_mounted() {
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 __initialize_ssl_certs() {
   [ -d "$SSL_DIR" ] || mkdir -p "$SSL_DIR"
-  if [ "$SSL_ENABLED" = "yes" ]; then
+  if __is_true "$SSL_ENABLED"; then
     if [ -f "$SSL_CERT" ] && [ -f "$SSL_KEY" ]; then
       if [ -n "$SSL_CA" ] && [ -f "$SSL_CA" ]; then
         mkdir -p "$SSL_DIR/certs"
@@ -1562,7 +1843,7 @@ __initialize_ssl_certs() {
 }
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 __start_php_dev_server() {
-  [ "$2" = "yes" ] || return 0
+  __is_true "$2" || return 0
   local docroot=""
   # Prefer a custom doc root when it differs from the default share path
   if [ -n "$1" ] && [[ "$1" != "/usr/local/share/httpd"* ]]; then
@@ -1605,7 +1886,7 @@ __switch_to_user() {
   else
     su_exec=""
     su_cmd() {
-      echo "Can not switch to $switch_user: attempting to run as root"
+      echo "Can not switch to $switch_user: attempting to run as root" >&2
       if ! eval "$@"; then
         return 1
       fi
@@ -1616,6 +1897,7 @@ __switch_to_user() {
 # - - - - - - - - - - - - - - - - - - - - - - - - -
 # usage backup "days" "hours"
 __backup() {
+  local excl=""
   local dirs=() backup_dir backup_name backup_exclude runTime cronTime maxDays
   if test -n "$1" && test -z "${1//[0-9]/}"; then
     maxDays="$1"
@@ -1635,8 +1917,8 @@ __backup() {
   local logDir="/data/log/backups"
   maxDays="${BACKUP_MAX_DAYS:-$maxDays}"
   cronTime="${BACKUP_RUN_CRON:-$cronTime}"
-  backup_dir="$BACKUP_DIR/$(date +'%y/%m')"
-  backup_name="$(date +'%d_%H-%M').tar.gz"
+  printf -v backup_dir '%s/%(%y/%m)T' "$BACKUP_DIR" -1
+  printf -v backup_name '%(%d_%H-%M)T.tar.gz' -1
   backup_exclude="/data/logs $BACKUP_DIR $BACK_EXCLUDE_DIR"
   [ -d "/data" ] && dirs+=("/data")
   [ -d "/config" ] && dirs+=("/config")
@@ -1652,19 +1934,19 @@ __backup() {
   fi
   echo "$$" >"$pidFile"
   trap 'rm -f /run/.backup.pid' EXIT INT TERM
-  echo "Starting backup in $(date)" >>"$logDir/$CONTAINER_NAME"
+  printf 'Starting backup in %(%a %b %e %H:%M:%S %Z %Y)T\n' -1 >>"$logDir/$CONTAINER_NAME"
   local tar_excludes=()
   for excl in $backup_exclude; do
     tar_excludes+=("--exclude=$excl")
   done
-  tar "${tar_excludes[@]}" -cfvz "$backup_dir/$backup_name" "${dirs[@]}" 2>/dev/stderr >>"$logDir/$CONTAINER_NAME" || exitCodeP=1
+  tar "${tar_excludes[@]}" -cvzf "$backup_dir/$backup_name" "${dirs[@]}" 2>/dev/stderr >>"$logDir/$CONTAINER_NAME" || exitCodeP=1
   if [ $exitCodeP -eq 0 ]; then
     echo "Backup has completed and saved to: $backup_dir/$backup_name"
-    printf '%s\n\n' "Backup has completed on $(date)" >>"$logDir/$CONTAINER_NAME"
+    printf 'Backup has completed on %(%a %b %e %H:%M:%S %Z %Y)T\n\n' -1 >>"$logDir/$CONTAINER_NAME"
   else
     __rm "${backup_dir:?}/$backup_name"
     echo "Backup has failed - log file saved to: $logDir/$CONTAINER_NAME" >&2
-    printf '%s\n\n' "Backup has completed on $(date)" >>"$logDir/$CONTAINER_NAME"
+    printf 'Backup has completed on %(%a %b %e %H:%M:%S %Z %Y)T\n\n' -1 >>"$logDir/$CONTAINER_NAME"
     exitStatus=1
   fi
   [ -f "$pidFile" ] && __rm "$pidFile"
@@ -1684,7 +1966,6 @@ __backup() {
 # set variables from function calls
 export INIT_DATE="${INIT_DATE:-$(date)}"
 export START_SERVICES="${START_SERVICES:-yes}"
-export ENTRYPOINT_MESSAGE="${ENTRYPOINT_MESSAGE:-yes}"
 export ENTRYPOINT_FIRST_RUN="${ENTRYPOINT_FIRST_RUN:-yes}"
 export DATA_DIR_INITIALIZED="${DATA_DIR_INITIALIZED:-no}"
 export CONFIG_DIR_INITIALIZED="${CONFIG_DIR_INITIALIZED:-no}"

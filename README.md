@@ -17,8 +17,8 @@ This image bundles **nginx + gunicorn + Django + apprise-api** on top of Alpine.
 
 | Path | Purpose |
 |------|---------|
-| `/config` | Apprise YAML/text configs (`/config/apprise/store/<key>.yml`), nginx overrides (`/config/nginx/`), per-service env (`/config/env/apprise.sh`) |
-| `/data`   | Logs (`/data/logs/apprise/`), runtime state |
+| `/config` | Apprise settings, named configs and secrets (`/config/apprise/`), runtime storage (`/config/apprise/store/`), nginx config and service overrides |
+| `/data`   | nginx and Gunicorn logs (`/data/logs/apprise/`), app data |
 
 ## Install my system scripts
 
@@ -36,15 +36,15 @@ dockermgr update apprise
 ## Install and run container
 
 ```shell
-dockerHome="/srv/$USER/docker/casjaysdevdocker/apprise/apprise/latest/rootfs"
-mkdir -p "$dockerHome/data" "$dockerHome/config"
+mkdir -p "$HOME/docker/apprise/config" "$HOME/docker/apprise/data"
 docker run -d \
-  --restart always \
-  --name casjaysdevdocker-apprise-latest \
+  --restart unless-stopped \
+  --privileged \
+  --name apprise \
   --hostname apprise \
-  -e TZ=${TIMEZONE:-America/New_York} \
-  -v "$dockerHome/data:/data:z" \
-  -v "$dockerHome/config:/config:z" \
+  -e TZ="${TZ:-America/New_York}" \
+  -v "$HOME/docker/apprise/config:/config" \
+  -v "$HOME/docker/apprise/data:/data" \
   -p 8000:8000 \
   casjaysdevdocker/apprise:latest
 ```
@@ -52,20 +52,20 @@ docker run -d \
 ## via docker-compose
 
 ```yaml
-version: "2"
 services:
   apprise:
-    image: casjaysdevdocker/apprise
-    container_name: casjaysdevdocker-apprise
+    image: casjaysdevdocker/apprise:latest
+    container_name: apprise
+    hostname: apprise
     environment:
-      - TZ=America/New_York
-      - HOSTNAME=apprise
+      TZ: America/New_York
     volumes:
-      - "./data:/data:z"
-      - "./config:/config:z"
+      - ./config:/config
+      - ./data:/data
     ports:
-      - 8000:8000
-    restart: always
+      - "8000:8000"
+    restart: unless-stopped
+    privileged: true
 ```
 
 ## First-run usage
@@ -89,10 +89,15 @@ services:
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `TZ` | `America/New_York` | Timezone for log timestamps |
-| `APPRISE_WORKER_COUNT` | `(2*CPUs)+1` | gunicorn worker count |
-| `APPRISE_WORKER_TIMEOUT` | `300` | gunicorn worker timeout (seconds) |
-| `APPRISE_BASE_URL` | _(none)_ | Mount under a URL prefix, e.g. `/apprise` |
-| `APPRISE_STATEFUL_MODE` | `simple` | `simple`, `hash`, or `disabled` |
+| `APPRISE_ENABLED` | `yes` | Enables the Apprise service |
+| `APPRISE_CONFIG_DIR` | `/config/apprise` | Application settings, named configs and persisted web-auth secret |
+| `APPRISE_STORAGE_DIR` | `/config/apprise/store` | Persistent runtime storage and health state |
+| `APPRISE_ATTACH_DIR` | `/config/apprise/attach` | Notification attachments |
+| `APPRISE_PLUGIN_PATHS` | `/config/apprise/plugin` | Custom plugin search path |
+| `APPRISE_WORKER_COUNT` | `4` | Gunicorn worker count |
+| `APPRISE_WORKER_TIMEOUT` | `300` | Gunicorn worker timeout in seconds |
+| `APPRISE_STATEFUL_MODE` | `hash` | Persistence mode for named configs (`hash`, `simple`, or `disabled`) |
+| `APPRISE_STATELESS_MODE` | `enabled` | Enables one-shot `/notify` requests |
   
 ## Get source files  
   
@@ -106,11 +111,10 @@ OR
 git clone "https://github.com/casjaysdevdocker/apprise" "$HOME/Projects/github/casjaysdevdocker/apprise"
 ```
   
-## Build container  
-  
+## Build container
+
 ```shell
-cd "$HOME/Projects/github/casjaysdevdocker/apprise"
-buildx 
+docker build --platform linux/amd64 --tag local/apprise:latest .
 ```
   
 ## Authors  

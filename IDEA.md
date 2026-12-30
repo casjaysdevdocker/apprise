@@ -1,104 +1,83 @@
 # Idea
 
-This image provides a self-hosted REST notification gateway built on top of the upstream `caronc/apprise-api` Django web application. It bundles **nginx + gunicorn + Django + the apprise notification library** into a single Alpine-based container so users can send push notifications to 80+ services (Slack, Discord, Telegram, Pushover, email, MQTT, and more) by POSTing to a simple HTTP endpoint. Persistent stateful configuration profiles (named bundles of notification URLs) live under `/config/apprise/store/` and survive container restarts, while nginx proxies all traffic on port 8000 to gunicorn over a Unix socket.
-
-# AI context — apprise
+Apprise is a self-hosted REST notification gateway built on the upstream
+`caronc/apprise-api` Django application. It bundles nginx, gunicorn, Django,
+and the Apprise notification library in one Alpine-based container. Clients
+send HTTP requests to port 8000 to deliver notifications through Apprise's
+supported services.
 
 ## Build flow
 
-1. `FROM casjaysdev/alpine:latest` (build stage) with gosu sidecar.
-2. `COPY ./rootfs/. /` — ships all configs, scripts, and pre-bundled source tarball early.
-3. `pkmgr install bash` → switch to `/bin/bash` shell.
-4. Run `00-init.sh` (sanity setup, usually a no-op stub).
-5. Run `01-system.sh` (timezone, system-level tweaks).
-6. `pkmgr install $PACK_LIST` — installs nginx, python3, gunicorn, gevent, Django and all Alpine-packaged Python deps.
-7. Run `02-packages.sh` (stub).
-8. Run `03-files.sh` — auto-installs `rootfs/tmp/etc/nginx/` → `/etc/nginx/`, stages copies under `template-files/config/`.
-9. Run `04-users.sh` — creates `apprise` system user/group via `addgroup -S / adduser -S`.
-10. Run `05-custom.sh` — the critical build step:
-    - Wipes `/etc/nginx/*` and replaces with our optimized config (preserving `mime.types`).
-    - Unpacks the pre-bundled `apprise-api` source tarball from `/tmp/apprise-src/` into `/usr/local/share/apprise-api/`.
-    - Patches `gunicorn.conf.py` to use `/run/apprise/gunicorn.sock` instead of upstream's `/tmp/` path.
-    - `pip install apprise PGPy slixmpp smpplib gntp` (deps Alpine does not package).
-    - Creates runtime directories and drops `apprise.yml.sample` into the template-files config seed.
-11. Run `06-post.sh` (stub — late permission/symlink tweaks).
-12. Run `07-cleanup.sh` (stub — per-service cache cleanup).
-13. Generic cleanup (`pkmgr clean`, `rm -Rf /usr/share/doc/* /var/tmp/* ...`).
-14. `FROM scratch` final stage: `COPY --from=build /. /`; sets ENVs, LABELs, VOLUME, EXPOSE, ENTRYPOINT/HEALTHCHECK.
+1. Start from `casjaysdev/alpine:latest` and copy the repository's `rootfs/`.
+2. Install nginx, Python, the Alpine Python packages, and image runtime tools.
+3. Run the ordered `rootfs/root/docker/setup/` scripts. `03-files.sh` installs
+the nginx and Apprise sample configs; `05-custom.sh` keeps the app-specific
+install logic.
+4. `05-custom.sh` clones the pinned Apprise API release (`v2.4.0` by default),
+creates the `webapp` path expected by this image, adjusts the upstream Gunicorn
+socket and Python paths, and installs that release's `requirements.txt`.
+5. The final image uses the generated entrypoint and shared runtime helpers.
+The numbered Apprise init script prepares persistent paths, checks nginx, and
+starts Gunicorn and nginx through `start-apprise`.
 
-## Services wired
+## Services
 
-| Component   | Binary/path                                              | Role                          |
-|-------------|----------------------------------------------------------|-------------------------------|
-| tini        | `/usr/bin/tini`                                          | PID 1 / reaper                |
-| entrypoint  | `/usr/local/bin/entrypoint.sh`                           | Framework orchestrator        |
-| init.d      | `/usr/local/etc/docker/init.d/99-apprise.sh`             | Service configuration + launch|
-| start-apprise | `/usr/local/etc/docker/bin/start-apprise`              | Wrapper: gunicorn bg + nginx fg|
-| gunicorn    | `/usr/bin/gunicorn` (via `py3-gunicorn`)                 | WSGI server (gevent workers)  |
-| nginx       | `/usr/sbin/nginx`                                        | HTTP reverse proxy (port 8000)|
+| Component | Path | Role |
+| --- | --- | --- |
+| Tini | `/usr/bin/tini` | PID 1 and child reaper |
+| Entrypoint | `/usr/local/bin/entrypoint.sh` | Loads runtime settings and supervises init scripts |
+| Apprise init | `/usr/local/etc/docker/init.d/99-apprise.sh` | Prepares config and starts the web service |
+| Launcher | `/usr/local/etc/docker/bin/start-apprise` | Starts Gunicorn, waits for its socket, then execs nginx |
+| Gunicorn | `/usr/bin/gunicorn` | Runs the Django WSGI application |
+| nginx | `/usr/sbin/nginx` | Reverse proxy on port 8000 |
 
-## init.d behavior (`99-apprise.sh`)
+The launcher uses upstream's `gunicorn.conf.py`, with the socket at
+`/run/apprise/gunicorn.sock`. nginx proxies API requests to that Unix socket.
+The container healthcheck requests `http://127.0.0.1:8000/status`.
 
-The script is sourced by `entrypoint.sh` via `__start_init_scripts`. It:
+## Persistent paths
 
-1. Checks `APPRISE_ENABLED` — exits silently if set to `no`.
-2. Checks for the `/run/.start_init_scripts.pid` sentinel (prevents double-run on healthcheck invocations).
-3. Cleans up stale PID files from prior crashes.
-4. Calls framework hooks in order:
-   - `__run_precopy` → `__execute_prerun` (creates runtime dirs `/run/apprise`, `/tmp/apprise`, `/data/logs/apprise`, `/config/apprise/{store,attach,plugin,conf.d}`)
-   - `__initialize_system_etc` (seeds `/config/nginx/` from template-files on first run)
-   - `__run_pre_execute_checks` (runs `nginx -t` to validate the config before starting)
-   - `__update_conf_files` (token replacement: `REPLACE_TZ` → `${TZ:-UTC}` in nginx.conf)
-   - `__pre_execute` (final last-mile actions)
-   - `__run_start_script` (checks that nginx is not already running, then calls `start-apprise`)
-   - `__post_execute` (background: copies `apprise.yml.sample` into `/config/apprise/` on first run)
+| Path | Purpose |
+| --- | --- |
+| `/config/nginx/` | User-editable nginx configuration seeded from `/etc/nginx/` |
+| `/config/apprise/` | Application settings, named notification configs, and persistent application secrets |
+| `/config/apprise/store/` | Apprise persistent runtime storage and health state |
+| `/config/apprise/attach/` | Notification attachments |
+| `/config/apprise/plugin/` | Custom Apprise plugins |
+| `/config/apprise/conf.d/` | Optional nginx location overrides |
+| `/data/logs/apprise/` | nginx and Gunicorn logs |
+| `/run/apprise/gunicorn.sock` | nginx to Gunicorn socket |
 
-## Config paths
+The application stores named configs and its web-auth secret under
+`APPRISE_CONFIG_DIR=/config/apprise`. `APPRISE_STORAGE_DIR=/config/apprise/store`
+holds Apprise persistent runtime state. The sample YAML file is copied to
+`/config/apprise/apprise.yml.sample` on first start.
 
-| Path                             | Purpose                                               |
-|----------------------------------|-------------------------------------------------------|
-| `/etc/nginx/nginx.conf`          | Active nginx config (wipe-and-replace from our copy)  |
-| `/config/nginx/`                 | User-editable nginx config (seeded on first run)      |
-| `/config/apprise/store/`         | Apprise persistent config profiles (`<key>.yml`)      |
-| `/config/apprise/attach/`        | Attachment staging area                               |
-| `/config/apprise/plugin/`        | Custom Apprise plugins                                |
-| `/config/apprise/conf.d/`        | Optional nginx location overrides (included optionally)|
-| `/data/logs/apprise/`            | nginx access/error logs + gunicorn log                |
-| `/run/apprise/gunicorn.sock`     | Unix socket between nginx and gunicorn                |
-| `/usr/local/share/apprise-api/webapp/` | Django app root (manage.py, core/, api/, gunicorn.conf.py) |
+## Runtime settings
 
-## Environment variables (runtime)
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `APPRISE_ENABLED` | `yes` | Enables the Apprise service |
+| `APPRISE_CONFIG_DIR` | `/config/apprise` | Application settings, named configs, and persisted web-auth secret |
+| `APPRISE_STORAGE_DIR` | `/config/apprise/store` | Persistent runtime storage and health state |
+| `APPRISE_ATTACH_DIR` | `/config/apprise/attach` | Notification attachments |
+| `APPRISE_PLUGIN_PATHS` | `/config/apprise/plugin` | Custom plugin search path |
+| `APPRISE_WORKER_COUNT` | `4` | Gunicorn worker count |
+| `APPRISE_WORKER_TIMEOUT` | `300` | Gunicorn request timeout in seconds |
+| `APPRISE_STATEFUL_MODE` | `hash` | Persistence mode for named configs |
+| `APPRISE_STATELESS_MODE` | `enabled` | Enables one-shot `/notify` requests |
+| `TZ` | `America/New_York` | Container and application timezone |
 
-| Variable               | Default                       | Used by                  |
-|------------------------|-------------------------------|--------------------------|
-| `APPRISE_ENABLED`      | `yes`                         | 99-apprise.sh            |
-| `APPRISE_CONFIG_DIR`   | `/config/apprise/store`       | gunicorn / Django        |
-| `APPRISE_ATTACH_DIR`   | `/config/apprise/attach`      | gunicorn / Django        |
-| `APPRISE_PLUGIN_PATHS` | `/config/apprise/plugin`      | gunicorn / Django        |
-| `TZ`                   | `America/New_York`            | nginx, Python logging    |
+User overrides belong in `/config/env/apprise.sh`.
 
-## start-apprise wrapper
+## Key files
 
-`/usr/local/etc/docker/bin/start-apprise`:
-1. Creates `/run/apprise`, `/tmp/apprise`, log dirs.
-2. Exports `APPRISE_*` env defaults if not already set.
-3. Starts gunicorn in background: `cd /usr/local/share/apprise-api/webapp && gunicorn -c gunicorn.conf.py --worker-tmp-dir /dev/shm core.wsgi >> /data/logs/apprise/gunicorn.log 2>&1 &`
-4. Polls (up to 15s) for `/run/apprise/gunicorn.sock` to appear.
-5. `exec /usr/sbin/nginx -c /etc/nginx/nginx.conf` — nginx runs in the foreground with `daemon off;`.
-
-## File layout key
-
-```
-rootfs/
-  usr/local/bin/entrypoint.sh          # SHARED: framework orchestrator (CONTAINER_NAME="apprise")
-  usr/local/bin/pkmgr                  # SHARED: apk/apt/dnf wrapper
-  usr/local/etc/docker/
-    functions/entrypoint.sh            # SHARED: framework function library
-    init.d/99-apprise.sh               # PER-REPO: service init + launch
-    bin/start-apprise                  # PER-REPO: gunicorn+nginx launch wrapper
-  tmp/etc/nginx/nginx.conf             # PER-REPO: optimized nginx config
-  tmp/etc/nginx/mime.types             # PER-REPO: mime types (preserved from Alpine pkg)
-  root/docker/setup/
-    04-users.sh                        # PER-REPO: creates apprise system user
-    05-custom.sh                       # PER-REPO: wipe-replace configs + pip install
+```text
+rootfs/root/docker/setup/05-custom.sh
+rootfs/tmp/etc/apprise/apprise.yml.sample
+rootfs/tmp/etc/nginx/nginx.conf
+rootfs/usr/local/bin/entrypoint.sh
+rootfs/usr/local/etc/docker/bin/start-apprise
+rootfs/usr/local/etc/docker/functions/entrypoint.sh
+rootfs/usr/local/etc/docker/init.d/99-apprise.sh
 ```

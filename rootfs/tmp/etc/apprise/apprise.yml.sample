@@ -1,10 +1,8 @@
 # Sample apprise YAML configuration.
-# Copy/rename to /config/apprise/store/<key>.yml then POST to
-# http://<container-host>:8000/notify/<key> -d 'body=hello&title=test'
-#
-# Two equivalent formats are supported:
-#   - TEXT: one URL per line in /config/apprise/store/<key>.cfg
-#   - YAML: structured (this file)
+# POST this YAML as the "config" field with format=yaml to
+# http://<container-host>:8000/add/<key>, then send notifications to
+# http://<container-host>:8000/notify/<key>. Stateful profiles are stored under
+# APPRISE_CONFIG_DIR; APPRISE_STORAGE_DIR is used for persistent runtime state.
 #
 # See https://github.com/caronc/apprise/wiki for the full URL syntax.
 
